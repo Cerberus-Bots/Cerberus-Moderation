@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ChannelType, MessageFlags, PermissionFlagsBits as P } from 'discord.js';
+import { ButtonStyle, ChannelType, MessageFlags, PermissionFlagsBits as P } from 'discord.js';
 import { runCommand } from '../src/moderation.mjs';
 import { commands } from '../src/commands.mjs';
 import { openWarnings } from '../src/storage.mjs';
@@ -62,7 +62,20 @@ test('slash definitions are guild-only and staff commands specify default permis
 });
 
 test('help is ephemeral and rejects DMs', async () => {
-  assert.match((await exercise('help',{},null))[0],/Cerberus Moderation/);
+  const f=fake('help');
+  await runCommand(f.i,null);
+  assert.deepEqual(f.calls.map(c=>c[0]),['defer','reply']);
+  assert.deepEqual(f.calls[0][1],{flags:MessageFlags.Ephemeral});
+  const reply=f.calls[1][1];
+  assert.deepEqual(reply.allowedMentions,{parse:[],repliedUser:false});
+  const guide=reply.embeds[0].toJSON();
+  assert.equal(guide.title,'Cerberus Moderation');
+  assert.equal(guide.url,'https://cerberus-moderation.pages.dev/');
+  assert.match(guide.description,/Staff permissions and role hierarchy/);
+  const button=reply.components[0].toJSON().components[0];
+  assert.equal(button.style,ButtonStyle.Link);
+  assert.equal(button.url,guide.url);
+  assert.equal(button.custom_id,undefined);
   assert.match((await exercise('help',{inGuild:false},null))[0],/approved server/);
 });
 

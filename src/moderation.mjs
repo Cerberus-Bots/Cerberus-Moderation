@@ -1,4 +1,4 @@
-import { ChannelType, MessageFlags, PermissionFlagsBits as P } from 'discord.js';
+import { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder, ChannelType, MessageFlags, PermissionFlagsBits as P } from 'discord.js';
 
 class ModerationError extends Error {}
 const deny = (message) => { throw new ModerationError(message); };
@@ -39,8 +39,8 @@ async function checkTarget(interaction, target) {
   }
 }
 
+const WEBSITE = 'https://cerberus-moderation.pages.dev/';
 const HELP = [
-  '**Cerberus Moderation**',
   '/warn — record a staff-only warning (does not DM the member)',
   '/warnings — read the last five warnings',
   '/timeout — apply a confirmed 1–1440 minute timeout',
@@ -57,8 +57,13 @@ export async function runCommand(interaction, warnings) {
     if (!interaction.inGuild() || !interaction.guild) deny('Use this command in an approved server.');
     switch (interaction.commandName) {
       case 'help':
-        result = HELP;
-        break;
+        return await interaction.editReply({
+          embeds: [new EmbedBuilder().setTitle('Cerberus Moderation').setURL(WEBSITE).setColor(0x85f8ce).setDescription(HELP)],
+          components: [new ActionRowBuilder().addComponents(
+            new ButtonBuilder().setLabel('Cerberus Moderation website').setStyle(ButtonStyle.Link).setURL(WEBSITE)
+          )],
+          allowedMentions: { parse: [], repliedUser: false },
+        });
       case 'warn': {
         requirePermission(interaction, P.ModerateMembers);
         const member = await targetMember(interaction);
