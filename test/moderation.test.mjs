@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ButtonStyle, ChannelType, MessageFlags, PermissionFlagsBits as P } from 'discord.js';
-import { runCommand } from '../src/moderation.mjs';
+import { runCommand,handleInteraction } from '../src/moderation.mjs';
+import { registerCommands } from '../src/register.mjs';
 import { commands } from '../src/commands.mjs';
 import { openWarnings } from '../src/storage.mjs';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -54,7 +55,7 @@ async function exercise(name, opts, w) {
 
 test('slash definitions are guild-only and staff commands specify default permission bits', () => {
   assert.deepEqual(commands.map(c=>c.name),['help','warn','warnings','timeout','purge']);
-  assert.ok(commands.every(c=>c.contexts.includes(0)));
+  assert.ok(commands.every(c=>c.contexts.length===1 && c.contexts[0]===0 && c.integration_types.length===1 && c.integration_types[0]===0));
   for(const name of ['warn','warnings','timeout']) {
     assert.equal(commands.find(c=>c.name===name).default_member_permissions,String(P.ModerateMembers));
   }
@@ -76,7 +77,7 @@ test('help is ephemeral and rejects DMs', async () => {
   assert.equal(button.style,ButtonStyle.Link);
   assert.equal(button.url,guide.url);
   assert.equal(button.custom_id,undefined);
-  assert.match((await exercise('help',{inGuild:false},null))[0],/approved server/);
+  assert.match((await exercise('help',{inGuild:false},null))[0],/Discord server/);
 });
 
 test('warnings persist, are tenant-scoped and return the five newest records',async () => {
@@ -181,4 +182,36 @@ test('uncertain provider failures do not expose raw errors or claim completion',
   assert.match(r,/could not be verified/);
   assert.doesNotMatch(r,/PRIVATE TOKEN|Timeout applied/);
   assert.equal(calls.length,1);
+});
+
+test('gateway handles independent servers and denies DMs without changing records',async()=>{
+  const w=openWarnings();
+  try {
+    for(const [guildId,reason] of [['first','first private'],['second','second private']]) {
+      const f=fake('warn',{guildId,values:{reason}});
+      await handleInteraction(f.i,w);
+      assert.match(f.calls.at(-1)[1].content,/Warning #/);
+    }
+    for(const [guildId,expected,excluded] of [['first','first private','second private'],['second','second private','first private']]) {
+      const f=fake('warnings',{guildId});
+      await handleInteraction(f.i,w);
+      assert.match(f.calls.at(-1)[1].content,new RegExp(expected));
+      assert.doesNotMatch(f.calls.at(-1)[1].content,new RegExp(excluded));
+    }
+    const dm=fake('warn',{guildId:'first',inGuild:false});
+    await handleInteraction(dm.i,w);
+    assert.match(dm.calls.at(-1)[1].content,/Discord server/);
+    assert.equal(w.recent('first','target').length,1);
+    assert.equal(w.recent('second','target').length,1);
+  } finally {w.close();}
+});
+
+test('registration targets only the dedicated application global route and never requires a guild ID',async()=>{
+  const calls=[];
+  const createRest=()=>({setToken(token){calls.push(['token',token]); return this;},
+    async put(route,opts){calls.push(['put',route,opts]);}});
+  await registerCommands({token:'synthetic',clientId:'123456789012345678',createRest});
+  assert.deepEqual(calls,[['token','synthetic'],['put','/applications/123456789012345678/commands',{body:commands}]]);
+  await assert.rejects(registerCommands({token:'synthetic',clientId:'invalid',createRest}),/Configuration/);
+  assert.equal(calls.length,2);
 });
