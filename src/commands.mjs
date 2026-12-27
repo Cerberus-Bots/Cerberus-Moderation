@@ -1,15 +1,15 @@
-import { SlashCommandBuilder, PermissionFlagsBits, InteractionContextType } from 'discord.js';
+import { SlashCommandBuilder, PermissionFlagsBits, InteractionContextType, ApplicationIntegrationType } from 'discord.js';
 
 const staff = (name, description, permission) => new SlashCommandBuilder()
   .setName(name).setDescription(description)
-  .setContexts(InteractionContextType.Guild)
+  .setContexts(InteractionContextType.Guild).setIntegrationTypes(ApplicationIntegrationType.GuildInstall)
   .setDefaultMemberPermissions(permission);
 const target = option => option.setName('member').setDescription('Server member').setRequired(true);
 const reason = option => option.setName('reason').setDescription('Brief staff-only reason (no private information)').setRequired(true).setMaxLength(160);
 const confirm = option => option.setName('confirm').setDescription('Confirm this action').setRequired(true);
 
 export const commands = [
-  new SlashCommandBuilder().setName('help').setDescription('Show Cerberus Moderation commands').setContexts(InteractionContextType.Guild),
+  new SlashCommandBuilder().setName('help').setDescription('Show Cerberus Moderation commands').setContexts(InteractionContextType.Guild).setIntegrationTypes(ApplicationIntegrationType.GuildInstall),
   staff('warn', 'Record a staff-only member warning', PermissionFlagsBits.ModerateMembers)
     .addUserOption(target).addStringOption(reason),
   staff('warnings', 'View the five newest warnings for a member', PermissionFlagsBits.ModerateMembers)
