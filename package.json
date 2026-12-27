@@ -1,0 +1,16 @@
+{
+  "name": "cerberus-moderation",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Permission-scoped Discord moderation for Cerberus Bots",
+  "engines": { "node": ">=24.0.0" },
+  "scripts": {
+    "start": "node --env-file-if-exists=.env src/bot.mjs",
+    "register": "node --env-file-if-exists=.env src/register.mjs",
+    "test": "node --test",
+    "check": "node --check src/bot.mjs && node --check src/register.mjs && node --check src/moderation.mjs && node --check src/storage.mjs && npm test"
+  },
+  "license": "MIT",
+  "dependencies": { "discord.js": "14.29.0" }
+}
