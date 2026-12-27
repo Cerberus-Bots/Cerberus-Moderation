@@ -62,7 +62,9 @@ async function exercise(name, opts, w) {
   const reply=f.calls.at(-1);
   assert.equal(reply[0],'reply');
   assert.deepEqual(reply[1].allowedMentions,{parse:[],repliedUser:false});
-  return [reply[1].content, f.calls.filter(c=>!['reply','defer'].includes(c[0]))];
+    assert.equal(reply[1].content,undefined);
+  const embed=reply[1].embeds[0].toJSON();
+  return [embed.description, f.calls.filter(c=>!['reply','defer'].includes(c[0]))];
 }
 
 test('slash definitions are guild-only and staff commands specify default permission bits', () => {
@@ -202,17 +204,17 @@ test('gateway handles independent servers and denies DMs without changing record
     for(const [guildId,reason] of [['first','first private'],['second','second private']]) {
       const f=fake('warn',{guildId,values:{reason}});
       await handleInteraction(f.i,w);
-      assert.match(f.calls.at(-1)[1].content,/Warning #/);
+      assert.match(f.calls.at(-1)[1].embeds[0].toJSON().description,/Warning #/);
     }
     for(const [guildId,expected,excluded] of [['first','first private','second private'],['second','second private','first private']]) {
       const f=fake('warnings',{guildId});
       await handleInteraction(f.i,w);
-      assert.match(f.calls.at(-1)[1].content,new RegExp(expected));
-      assert.doesNotMatch(f.calls.at(-1)[1].content,new RegExp(excluded));
+      assert.match(f.calls.at(-1)[1].embeds[0].toJSON().description,new RegExp(expected));
+      assert.doesNotMatch(f.calls.at(-1)[1].embeds[0].toJSON().description,new RegExp(excluded));
     }
     const dm=fake('warn',{guildId:'first',inGuild:false});
     await handleInteraction(dm.i,w);
-    assert.match(dm.calls.at(-1)[1].content,/Discord server/);
+    assert.match(dm.calls.at(-1)[1].embeds[0].toJSON().description,/Discord server/);
     assert.equal(w.recent('first','target').length,1);
     assert.equal(w.recent('second','target').length,1);
   } finally {w.close();}
@@ -255,4 +257,33 @@ test('purge rechecks current actor and channel permissions before deleting',asyn
   const [r,actions]=await exercise('purge',{currentChannelPerms:new Set([P.ManageMessages,P.ViewChannel])},null);
   assert.match(r,/Deleted 3/);
   assert.deepEqual(actions,[['bulkDelete',['1','2','3','4','5'],true]]);
+});
+
+test('guardian theme uses profile branding and explicit non-color-only result states', async () => {
+  const w=openWarnings();
+  const cases=[
+    ['help',{},'Cerberus Moderation',0x85f8ce,/Staff permissions/],
+    ['warn',{},'Warning recorded',0x5ed6a5,/Warning #/],
+    ['warnings',{},'Member warnings',0x4c9d85,/Recent warnings/],
+    ['purge',{},'Channel cleanup result',0x5ed6a5,/Deleted 3/],
+    ['purge',{values:{confirm:false}},'Action not permitted',0xeac46f,/No messages deleted/],
+    ['timeout',{timeoutError:true},'Action could not be verified',0xf18d86,/could not be verified/],
+  ];
+  try {
+    for(const [command,opts,title,color,description] of cases) {
+      const f=fake(command,opts); await handleInteraction(f.i,w);
+      assert.deepEqual(f.calls[0],['defer',{flags:MessageFlags.Ephemeral}]);
+      const payload=f.calls.at(-1)[1];
+      assert.deepEqual(payload.allowedMentions,{parse:[],repliedUser:false});
+      assert.equal(payload.embeds.length,1);
+      const embed=payload.embeds[0].toJSON();
+      assert.equal(embed.title,title); assert.equal(embed.color,color); assert.match(embed.description,description);
+      assert.equal(embed.author.name,'Cerberus Moderation · Guardian');
+      assert.equal(embed.author.icon_url,'https://raw.githubusercontent.com/Cerberus-Bots/Cerberus-Moderation/main/logo.png');
+      assert.match(embed.footer.text,/Private response/);
+      assert.doesNotMatch(JSON.stringify(embed),/PRIVATE TOKEN/);
+      if(command==='help') assert.equal(embed.thumbnail.url,embed.author.icon_url);
+      else assert.equal(payload.components,undefined);
+    }
+  } finally {w.close();}
 });
