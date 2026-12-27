@@ -109,7 +109,29 @@ export async function runCommand(interaction, warnings) {
         if (![P.ViewChannel, P.ReadMessageHistory, P.ManageMessages].every(p => allow(interaction.appPermissions, p))) {
           deny('The bot needs View Channel, Read Message History and Manage Messages in this channel.');
         }
-        const deleted = await interaction.channel.bulkDelete(count, true);
+        // Do not trust the permission snapshot from before deferReply. Re-fetch
+        // the actor and channel before resolving messages and again before deletion.
+        async function currentPurgeChannel() {
+          const channel = await interaction.guild.channels.fetch(interaction.channel.id, { force: true });
+          if (channel?.type !== ChannelType.GuildText || typeof channel.bulkDelete !== 'function') {
+            deny('Use /purge in a regular server text channel.');
+          }
+          const actor = await interaction.guild.members.fetch({ user: interaction.user.id, force: true });
+          const current = channel.permissionsFor(actor);
+          if (![P.ViewChannel, P.ManageMessages].every(p => allow(current, p))) {
+            deny('Your permission to manage messages in this channel has changed.');
+          }
+          return channel;
+        }
+        const channel = await currentPurgeChannel();
+        // Resolve a bounded list before the final authorization check; passing a
+        // number into bulkDelete would do an extra awaited fetch after the check.
+        // Keep Discord.js's normal message-cache behavior: its single-message
+        // bulkDelete path reports the deleted count using the cached message.
+        const messages = await channel.messages.fetch({ limit: count, cache: true });
+        const ids = [...messages.keys()];
+        const authorized = await currentPurgeChannel();
+        const deleted = await authorized.bulkDelete(ids, true);
         result = `Deleted ${deleted.size} message(s). Messages older than 14 days were skipped.`;
         break;
       }
