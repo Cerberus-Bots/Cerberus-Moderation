@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { ButtonStyle, ChannelType, MessageFlags, PermissionFlagsBits as P } from 'discord.js';
+import { ActivityType, ButtonStyle, ChannelType, MessageFlags, PermissionFlagsBits as P } from 'discord.js';
 import { runCommand,handleInteraction } from '../src/moderation.mjs';
 import { registerCommands } from '../src/register.mjs';
+import { setReadyPresence } from '../src/presence.mjs';
 import { commands } from '../src/commands.mjs';
 import { openWarnings } from '../src/storage.mjs';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -214,4 +215,13 @@ test('registration targets only the dedicated application global route and never
   assert.deepEqual(calls,[['token','synthetic'],['put','/applications/123456789012345678/commands',{body:commands}]]);
   await assert.rejects(registerCommands({token:'synthetic',clientId:'invalid',createRest}),/Configuration/);
   assert.equal(calls.length,2);
+});
+
+test('ready presence uses the exact help and website text', () => {
+  const calls=[];
+  setReadyPresence({user:{setPresence: data => calls.push(data)}});
+  assert.deepEqual(calls,[{
+    status:'online',
+    activities:[{name:'/help | https://cerberus-moderation.pages.dev/',type:ActivityType.Playing}],
+  }]);
 });

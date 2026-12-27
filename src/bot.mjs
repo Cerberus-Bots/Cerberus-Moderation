@@ -2,6 +2,7 @@ import { Client, Events, GatewayIntentBits } from 'discord.js';
 import { resolve } from 'node:path';
 import { openWarnings } from './storage.mjs';
 import { handleInteraction } from './moderation.mjs';
+import { setReadyPresence } from './presence.mjs';
 
 const token = process.env.DISCORD_TOKEN;
 if (!token) {
@@ -10,7 +11,11 @@ if (!token) {
 }
 const warnings = openWarnings(resolve(process.env.CERBERUS_DATA_DIR || './data', 'warnings.sqlite'));
 const client = new Client({ intents: [GatewayIntentBits.Guilds] });
-client.once(Events.ClientReady, () => console.log('Cerberus Moderation is connected.'));
+client.once(Events.ClientReady, readyClient => {
+  try { setReadyPresence(readyClient); }
+  catch { console.error('Could not set Discord presence.'); }
+  console.log('Cerberus Moderation is connected.');
+});
 client.on(Events.Error, () => console.error('Discord connection error.'));
 client.on(Events.InteractionCreate, interaction => {
   handleInteraction(interaction, warnings).catch(() => console.error('Interaction failed; no details logged.'));
