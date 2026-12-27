@@ -14,6 +14,7 @@ const allPerms = new Set([P.ManageMessages,P.ModerateMembers,P.ViewChannel,P.Rea
 const none = new Set();
 function fake(command, opts = {}) {
   const calls = [];
+  let fetchedMessages = false;
   const actor = { id: 'actor', permissions: opts.actorPerms ?? allPerms, roles: { highest: { comparePositionTo: () => opts.position ?? 1 } } };
   const target = {
     id: opts.targetId ?? 'target', user: { bot: opts.bot ?? false },
@@ -24,15 +25,25 @@ function fake(command, opts = {}) {
   };
   const guild = {
     id: opts.guildId ?? 'guild', ownerId: opts.ownerId ?? 'owner',
-    members: { fetch: async ({user}) => { if(opts.fetchError) throw Error('member missing'); return user === actor.id ? actor : target; } }
+    members: { fetch: async ({user}) => { if(opts.fetchError) throw Error('member missing'); return user === actor.id ? actor : target; } },
+    channels: { fetch: async (id, options) => {
+      if(opts.channelFetchError) throw Error('PRIVATE CHANNEL');
+      assert.equal(id,channel.id); assert.equal(options.force,true);
+      return {...channel, type:opts.currentChannelType ?? channel.type,
+        permissionsFor: member => { assert.equal(member.id,actor.id); return fetchedMessages && opts.revokeAfterMessageFetch ? none : (opts.currentChannelPerms ?? member.permissions); }};
+    } }
   };
   const optionValues = { confirm: true, count: 5, minutes: 10, reason: 'Repeated disruption', ...opts.values };
+  const channel = { id:'channel',type:opts.channelType ?? ChannelType.GuildText,
+    messages: { fetch: async ({limit,cache}) => { assert.equal(cache,true); fetchedMessages=true;
+      return new Map(Array.from({length:limit},(_,i)=>[String(i+1),{}])); } },
+    bulkDelete: async (...args) => { calls.push(['bulkDelete',...args]); return { size:3 }; } };
   const i = {
     commandName: command, user: { id: actor.id },
     guild, isChatInputCommand: () => true, inGuild: () => opts.inGuild !== false,
     memberPermissions: opts.perms ?? allPerms,
     appPermissions: opts.appPerms ?? allPerms,
-    channel: { type:opts.channelType ?? ChannelType.GuildText, bulkDelete: async (...args) => { calls.push(['bulkDelete',...args]); return { size:3 }; } },
+    channel,
     options: {
       getUser: () => ({id:target.id}),
       getInteger: name => optionValues[name],
@@ -175,7 +186,7 @@ test('purge checks bounds, permission, text channel and explicit confirmation',a
   }
   const [r,calls]=await exercise('purge',{values:{count:20}},null);
   assert.match(r,/Deleted 3/);
-  assert.deepEqual(calls,[['bulkDelete',20,true]]);
+  assert.deepEqual(calls,[['bulkDelete',Array.from({length:20},(_,i)=>String(i+1)),true]]);
 });
 
 test('uncertain provider failures do not expose raw errors or claim completion',async()=>{
@@ -224,4 +235,24 @@ test('ready presence uses the exact help and website text', () => {
     status:'online',
     activities:[{name:'/help | https://cerberus-moderation.pages.dev/',type:ActivityType.Playing}],
   }]);
+});
+
+test('purge rechecks current actor and channel permissions before deleting',async()=>{
+  for(const opts of [
+    {actorPerms:none},
+    {currentChannelPerms:none},
+    {fetchError:true},
+    {channelFetchError:true},
+    {currentChannelType:ChannelType.GuildVoice},
+    {currentChannelPerms:new Set([P.ManageMessages])},
+    {revokeAfterMessageFetch:true}
+  ]) {
+    const [r,actions]=await exercise('purge',opts,null);
+    assert.doesNotMatch(r,/Deleted [0-9]/);
+    assert.doesNotMatch(r,/PRIVATE CHANNEL/);
+    assert.deepEqual(actions,[]);
+  }
+  const [r,actions]=await exercise('purge',{currentChannelPerms:new Set([P.ManageMessages,P.ViewChannel])},null);
+  assert.match(r,/Deleted 3/);
+  assert.deepEqual(actions,[['bulkDelete',['1','2','3','4','5'],true]]);
 });
