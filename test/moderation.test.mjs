@@ -1,0 +1,171 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { ChannelType, MessageFlags, PermissionFlagsBits as P } from 'discord.js';
+import { runCommand } from '../src/moderation.mjs';
+import { commands } from '../src/commands.mjs';
+import { openWarnings } from '../src/storage.mjs';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+const allPerms = new Set([P.ManageMessages,P.ModerateMembers,P.ViewChannel,P.ReadMessageHistory]);
+const none = new Set();
+function fake(command, opts = {}) {
+  const calls = [];
+  const actor = { id: 'actor', permissions: opts.actorPerms ?? allPerms, roles: { highest: { comparePositionTo: () => opts.position ?? 1 } } };
+  const target = {
+    id: opts.targetId ?? 'target', user: { bot: opts.bot ?? false },
+    permissions: opts.targetPerms ?? none,
+    roles: { highest: {} },
+    moderatable: opts.moderatable ?? true,
+    timeout: async (...args) => { calls.push(['timeout',...args]); if(opts.timeoutError) throw Error('PRIVATE TOKEN'); }
+  };
+  const guild = {
+    id: opts.guildId ?? 'guild', ownerId: opts.ownerId ?? 'owner',
+    members: { fetch: async ({user}) => { if(opts.fetchError) throw Error('member missing'); return user === actor.id ? actor : target; } }
+  };
+  const optionValues = { confirm: true, count: 5, minutes: 10, reason: 'Repeated disruption', ...opts.values };
+  const i = {
+    commandName: command, user: { id: actor.id },
+    guild, isChatInputCommand: () => true, inGuild: () => opts.inGuild !== false,
+    memberPermissions: opts.perms ?? allPerms,
+    appPermissions: opts.appPerms ?? allPerms,
+    channel: { type:opts.channelType ?? ChannelType.GuildText, bulkDelete: async (...args) => { calls.push(['bulkDelete',...args]); return { size:3 }; } },
+    options: {
+      getUser: () => ({id:target.id}),
+      getInteger: name => optionValues[name],
+      getBoolean: name => optionValues[name],
+      getString: name => optionValues[name]
+    },
+    deferReply: async data => calls.push(['defer',data]),
+    editReply: async data => calls.push(['reply',data])
+  };
+  return { i,calls };
+}
+async function exercise(name, opts, w) {
+  const f=fake(name,opts);
+  await runCommand(f.i,w);
+  assert.deepEqual(f.calls[0],['defer',{flags:MessageFlags.Ephemeral}]);
+  const reply=f.calls.at(-1);
+  assert.equal(reply[0],'reply');
+  assert.deepEqual(reply[1].allowedMentions,{parse:[],repliedUser:false});
+  return [reply[1].content, f.calls.filter(c=>!['reply','defer'].includes(c[0]))];
+}
+
+test('slash definitions are guild-only and staff commands specify default permission bits', () => {
+  assert.deepEqual(commands.map(c=>c.name),['help','warn','warnings','timeout','purge']);
+  assert.ok(commands.every(c=>c.contexts.includes(0)));
+  for(const name of ['warn','warnings','timeout']) {
+    assert.equal(commands.find(c=>c.name===name).default_member_permissions,String(P.ModerateMembers));
+  }
+  assert.equal(commands.find(c=>c.name==='purge').default_member_permissions,String(P.ManageMessages));
+});
+
+test('help is ephemeral and rejects DMs', async () => {
+  assert.match((await exercise('help',{},null))[0],/Cerberus Moderation/);
+  assert.match((await exercise('help',{inGuild:false},null))[0],/approved server/);
+});
+
+test('warnings persist, are tenant-scoped and return the five newest records',async () => {
+  const dir=mkdtempSync(join(tmpdir(),'cerberus-test-'));
+  const filename=join(dir,'warnings.sqlite');
+  const w=openWarnings(filename);
+  try {
+    for(let n=0;n<7;n++) {
+      const [r]=await exercise('warn',{values:{reason:`Reason ${n}`}},w);
+      assert.match(r,/Warning #/);
+    }
+    await exercise('warn',{guildId:'other',values:{reason:'Private other server'}},w);
+    const [r]=await exercise('warnings',{},w);
+    assert.match(r,/Reason 6/);
+    assert.doesNotMatch(r,/Reason 0|Reason 1|Private other/);
+  } finally {w.close();}
+  const reopened=openWarnings(filename);
+  try {assert.equal(reopened.recent('guild','target').length,5); assert.equal(reopened.recent('other','target').length,1);}
+  finally {reopened.close();rmSync(dir,{recursive:true,force:true});}
+});
+
+test('every target action enforces permission, current actor hierarchy, and target restrictions', async () => {
+  const w=openWarnings();
+  try {
+    for(const op of ['warn','warnings','timeout']) {
+      for(const opts of [
+        {perms:none},
+        {actorPerms:none},
+        {position:0},
+        {position:-1},
+        {targetId:'actor'},
+        {targetId:'owner'},
+        {bot:true},
+        {targetPerms:new Set([P.Administrator])},
+        {fetchError:true}
+      ]) {
+        const [r,actions]=await exercise(op,opts,w);
+        assert.doesNotMatch(r,/Warning #\d+ recorded|Timeout applied/);
+        assert.equal(actions.length,0);
+      }
+    }
+    assert.equal(w.recent('guild','target').length,0);
+  } finally {w.close();}
+});
+
+test('owner may moderate a lower administrator-free member despite role comparison', async () => {
+  const w=openWarnings();
+  try { const [r]=await exercise('warn',{ownerId:'actor',position:0},w); assert.match(r,/Warning #/); }
+  finally {w.close();}
+});
+
+test('warn rejects empty, multiline, oversized reason and preserves no state',async()=>{
+  const w=openWarnings();
+  try{
+    for(const value of ['', ' ', 'x'.repeat(161), 'two\nlines']) {
+      assert.match((await exercise('warn',{values:{reason:value}},w))[0],/brief reason/);
+    }
+    assert.equal(w.recent('guild','target').length,0);
+  }finally{w.close();}
+});
+
+test('warnings escape markdown and never allow pings',async()=>{
+  const w=openWarnings();
+  try{
+    await exercise('warn',{values:{reason:'<@123> **bold** @everyone'}},w);
+    const [r]=await exercise('warnings',{},w);
+    assert.match(r,/\\<@123\\>/);
+    assert.match(r,/\\\*\\\*bold/);
+  }finally{w.close();}
+});
+
+test('timeout validates range, explicit consent, bot permission and role hierarchy',async()=>{
+  for(const opts of [
+    {values:{minutes:0}}, {values:{minutes:1441}}, {values:{minutes:1.5}},
+    {values:{confirm:false}}, {moderatable:false}, {appPerms:none}
+  ]) {
+    const [r,calls]=await exercise('timeout',opts,null);
+    assert.doesNotMatch(r,/Timeout applied/);
+    assert.deepEqual(calls,[]);
+  }
+  const [r,calls]=await exercise('timeout',{values:{minutes:1}},null);
+  assert.match(r,/Timeout applied/);
+  assert.deepEqual(calls,[['timeout',60000,'Repeated disruption']]);
+});
+
+test('purge checks bounds, permission, text channel and explicit confirmation',async()=>{
+  for(const opts of [
+    {values:{count:1}},{values:{count:21}},{values:{count:4.5}},
+    {values:{confirm:false}}, {appPerms:none},{perms:none}, {channelType:ChannelType.GuildVoice}
+  ]){
+    const [r,calls]=await exercise('purge',opts,null);
+    assert.doesNotMatch(r,/Deleted \d+/);
+    assert.equal(calls.length,0);
+  }
+  const [r,calls]=await exercise('purge',{values:{count:20}},null);
+  assert.match(r,/Deleted 3/);
+  assert.deepEqual(calls,[['bulkDelete',20,true]]);
+});
+
+test('uncertain provider failures do not expose raw errors or claim completion',async()=>{
+  const [r,calls]=await exercise('timeout',{timeoutError:true},null);
+  assert.match(r,/could not be verified/);
+  assert.doesNotMatch(r,/PRIVATE TOKEN|Timeout applied/);
+  assert.equal(calls.length,1);
+});
