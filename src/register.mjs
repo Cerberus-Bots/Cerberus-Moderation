@@ -1,19 +1,22 @@
 import { REST, Routes } from 'discord.js';
+import { pathToFileURL } from 'node:url';
 import { commands } from './commands.mjs';
 
-const token = process.env.DISCORD_TOKEN;
-const clientId = process.env.DISCORD_CLIENT_ID;
-const guildId = process.env.DISCORD_GUILD_ID;
-if (!token || !/^\d{17,20}$/.test(clientId ?? '') || !/^\d{17,20}$/.test(guildId ?? '')) {
-  console.error('Configuration requires DISCORD_TOKEN, DISCORD_CLIENT_ID and DISCORD_GUILD_ID.');
-  process.exit(1);
+// Only run this for the dedicated Moderation application: global registration
+// replaces that application's global command definitions, not other applications.
+export async function registerCommands({ token, clientId, createRest = () => new REST({version: 10}) }) {
+  if (!token || !/^\d{17,20}$/.test(clientId ?? '')) {
+    throw new Error('Configuration requires DISCORD_TOKEN and DISCORD_CLIENT_ID.');
+  }
+  await createRest().setToken(token).put(Routes.applicationCommands(clientId), { body: commands });
 }
-try {
-  // This application should be dedicated to Cerberus Moderation. Register only
-  // within the requested test/approved guild, never globally.
-  await new REST({ version: '10' }).setToken(token).put(Routes.applicationGuildCommands(clientId,guildId), { body: commands });
-  console.log('Cerberus Moderation guild commands registered.');
-} catch {
-  console.error('Command registration failed. Verify application identity, guild and token.');
-  process.exitCode = 1;
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  try {
+    await registerCommands({token: process.env.DISCORD_TOKEN, clientId: process.env.DISCORD_CLIENT_ID});
+    console.log('Cerberus Moderation global server commands registered.');
+  } catch {
+    console.error('Command registration failed. Verify the dedicated application ID and bot token.');
+    process.exitCode = 1;
+  }
 }

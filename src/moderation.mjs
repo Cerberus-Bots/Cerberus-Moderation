@@ -54,7 +54,7 @@ export async function runCommand(interaction, warnings) {
   await interaction.deferReply({ flags: MessageFlags.Ephemeral });
   let result;
   try {
-    if (!interaction.inGuild() || !interaction.guild) deny('Use this command in an approved server.');
+    if (!interaction.inGuild() || !interaction.guild) deny('Use this command in a Discord server.');
     switch (interaction.commandName) {
       case 'help':
         return await interaction.editReply({
@@ -121,4 +121,10 @@ export async function runCommand(interaction, warnings) {
     result = error instanceof ModerationError ? error.message : 'The action could not be verified. Check bot permissions or the server audit log before retrying.';
   }
   await interaction.editReply(payload(result));
+}
+
+// The same bot accepts guild interactions from any server where it is installed.
+// All permissions and warning lookups stay scoped to the interaction's guild.
+export function handleInteraction(interaction, warnings) {
+  return runCommand(interaction, warnings);
 }
