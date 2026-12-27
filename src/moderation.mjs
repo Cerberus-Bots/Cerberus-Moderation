@@ -1,4 +1,5 @@
-import { ActionRowBuilder, ButtonBuilder, ButtonStyle, EmbedBuilder, ChannelType, MessageFlags, PermissionFlagsBits as P } from 'discord.js';
+import { ChannelType, MessageFlags, PermissionFlagsBits as P } from 'discord.js';
+import { actionReply, helpReply } from './theme.mjs';
 
 class ModerationError extends Error {}
 const deny = (message) => { throw new ModerationError(message); };
@@ -11,7 +12,6 @@ const reason = (value) => {
 };
 const range = (value, min, max) => Number.isInteger(value) && value >= min && value <= max;
 const escape = value => String(value).replace(/[\\`*_~|<>]/g, '\\$&');
-const payload = content => ({ content, allowedMentions: { parse: [], repliedUser: false } });
 
 function requirePermission(interaction, permission) {
   if (!allow(interaction.memberPermissions, permission)) deny('You do not have the required permission in this server.');
@@ -39,7 +39,6 @@ async function checkTarget(interaction, target) {
   }
 }
 
-const WEBSITE = 'https://cerberus-moderation.pages.dev/';
 const HELP = [
   '/warn — record a staff-only warning (does not DM the member)',
   '/warnings — read the last five warnings',
@@ -53,17 +52,12 @@ export async function runCommand(interaction, warnings) {
   // Never leak staff responses or mentions into a public channel.
   await interaction.deferReply({ flags: MessageFlags.Ephemeral });
   let result;
+  let kind = interaction.commandName === 'warnings' ? 'info' : 'success';
   try {
     if (!interaction.inGuild() || !interaction.guild) deny('Use this command in a Discord server.');
     switch (interaction.commandName) {
       case 'help':
-        return await interaction.editReply({
-          embeds: [new EmbedBuilder().setTitle('Cerberus Moderation').setURL(WEBSITE).setColor(0x85f8ce).setDescription(HELP)],
-          components: [new ActionRowBuilder().addComponents(
-            new ButtonBuilder().setLabel('Cerberus Moderation website').setStyle(ButtonStyle.Link).setURL(WEBSITE)
-          )],
-          allowedMentions: { parse: [], repliedUser: false },
-        });
+        return await interaction.editReply(helpReply(HELP));
       case 'warn': {
         requirePermission(interaction, P.ModerateMembers);
         const member = await targetMember(interaction);
@@ -140,9 +134,10 @@ export async function runCommand(interaction, warnings) {
     }
   } catch (error) {
     // Provider errors can contain sensitive information. Do not echo raw details.
+    kind = error instanceof ModerationError ? 'denied' : 'error';
     result = error instanceof ModerationError ? error.message : 'The action could not be verified. Check bot permissions or the server audit log before retrying.';
   }
-  await interaction.editReply(payload(result));
+  await interaction.editReply(actionReply(interaction.commandName, result, kind));
 }
 
 // The same bot accepts guild interactions from any server where it is installed.
