@@ -235,7 +235,7 @@ test('ready presence uses the exact help and website text', () => {
   setReadyPresence({user:{setPresence: data => calls.push(data)}});
   assert.deepEqual(calls,[{
     status:'online',
-    activities:[{name:'/help | https://cerberus-moderation.pages.dev/',type:ActivityType.Playing}],
+    activities:[{name:'/help | cerberus-moderation.pages.dev',type:ActivityType.Playing}],
   }]);
 });
 
